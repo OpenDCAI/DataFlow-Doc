@@ -4,89 +4,49 @@ createTime: 2025/10/09 16:52:48
 permalink: /en/api/operators/general_text/refine/removeimagerefsrefiner/
 ---
 
-## 📘 Overview
-`RemoveImageRefsRefiner` operator is designed to remove image reference formats from text, including Markdown image links, image numbers, special symbol combinations, and other image reference patterns. Through multi-pattern regular expression matching, this operator can effectively identify and remove various image reference formats, cleaning text data.
+## Overview
 
-## __init__ function
-```python
-def __init__(self)
-```
-### init parameter description
-| Parameter | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| **None** | - | - | This operator requires no initialization parameters. |
+`RemoveImageRefsRefiner` removes local image placeholders and some Chinese figure captions from extracted text. It processes one column, writes the result under the same column name, and keeps all rows and other columns. Spaces and line breaks around a removed image stay in place.
 
-## run function
-```python
-def run(self, storage: DataFlowStorage, input_key: str)
-```
-#### Parameters
-| Name | Type | Default | Description |
-| :------------- | :---------------- | :---------------- | :----------------- |
-| **storage** | DataFlowStorage | Required | Data flow storage instance for reading and writing data. |
-| **input_key** | str | Required | Input column name for text field to process. |
+## Usage
 
-## 🧠 Example Usage
+The constructor takes no arguments. `run(storage, input_key)` takes a `DataFlowStorage` instance and the name of a string column. It returns `[input_key]`. Handle missing and non-string values first, as they can raise a `TypeError`.
 
-```python
-from dataflow.operators.general_text import RemoveImageRefsRefiner
-from dataflow.utils.storage import FileStorage
-
-class RemoveImageRefsRefinerTest():
-    def __init__(self):
-        self.storage = FileStorage(
-            first_entry_file_name="./dataflow/example/GeneralTextPipeline/remove_image_refs_test_input.jsonl",
-            cache_path="./cache",
-            file_name_prefix="dataflow_cache_step",
-            cache_type="jsonl",
-        )
-        
-        self.refiner = RemoveImageRefsRefiner()
-        
-    def forward(self):
-        self.refiner.run(
-            storage=self.storage.step(),
-            input_key='text'
-        )
-
-if __name__ == "__main__":
-    test = RemoveImageRefsRefinerTest()
-    test.forward()
-```
-
-#### 🧾 Default Output Format
-
-| Field | Type | Description |
-| :--- | :---- | :---------- |
-| text | str | Text with image references removed |
-
-### 📋 Sample Input
+Save the following records as `input.jsonl`, one per line.
 
 ```json
 {"text":"Normal text without references"}
 {"text":"See figure ![](images/abc123.jpg) for details"}
 {"text":"图 1-2：示例图片说明"}
+{"text":"See ![](images/cat(1).png) and [data](0123456789abcdef.json)."}
+{"text":"(See ![](images/a.png and [docs](guide.md) for details)"}
 ```
 
-### 📤 Sample Output
+```python
+from dataflow.operators.general_text import RemoveImageRefsRefiner
+from dataflow.utils.storage import FileStorage
+
+storage = FileStorage(first_entry_file_name="input.jsonl", file_name_prefix="images")
+keys = RemoveImageRefsRefiner().run(storage=storage.step(), input_key="text")
+result = storage.step().read("dataframe")
+```
+
+## Output
+
+In this example, `keys` is `["text"]` and `result` contains the following records.
 
 ```json
-{"text":"Normal text  "}
-{"text":"See figure  for "}
+{"text":"Normal text without references"}
+{"text":"See figure  for details"}
 {"text":""}
+{"text":"See  and [data](0123456789abcdef.json)."}
+{"text":"(See ![](images/a.png and [docs](guide.md) for details)"}
 ```
 
-### 📊 Results Analysis
+The last image reference lacks a closing parenthesis. The following link and prose stay intact.
 
-**Sample 1**: Text was modified (may have removed certain patterns)
-**Sample 2**: Removed Markdown image reference `![](images/abc123.jpg)`
-**Sample 3**: Removed Chinese image description "图 1-2：示例图片说明"
+## Scope and limitations
 
-**Use Cases**:
-- Clean image references in documents
-- Remove image numbers and captions
-- Text preprocessing
-
-**Notes**:
-- Uses multiple regex patterns to match image references
-- May remove too much content, use with caution
+- The main rule matches local images of the form `![](images/...)` with empty alt text and a common image extension. It supports one level of parentheses, as in `cat(1).png`, and escaped parentheses. This rule excludes images with alt text, remote URLs, paths with unescaped spaces, and HTML image tags.
+- For text split across records, the operator also removes `![](images/` followed by hex digits at the end of a record. At the start of a record it removes fragments such as `0123456789abcdef.jpg)` with at least 16 hex digits and a supported image extension.
+- The regular expressions also match inside code examples. Other existing rules remove Chinese captions such as `图 1-2：示例图片说明`, runs of at least five recognized Chinese numeral characters, and markers such as `□` and `&#247;`. Check a sample first if the text contains captions, math, or code.
